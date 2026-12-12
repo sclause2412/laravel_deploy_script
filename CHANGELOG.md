@@ -1,5 +1,25 @@
 # Changelog
 
+## [v3.0.0]
+
+### ✨ New
+
+- Add session-authenticated and CSRF-protected installer access, with optional deletion of installer files at completion.
+- Replace shell-string command execution with argument-array process execution.
+- Validate GitHub repository, branch, webhook event, signature, and commit.
+- Add exclusive deployment lock files with authenticated stale-lock cleanup, stage history, health checks, and best-effort code rollback.
+- Preserve existing `.env` files and reject unsafe repository path/configuration cases.
+- Document Direct deployment and hosting limitations.
+- Finish Apache per-directory rewrites to keep subdirectory Laravel public paths internal and prevent rewrite rules from reprocessing them.
+- Offer to move the installer and its authentication file into Laravel's `public` directory after checkout.
+- Detect the web server in the initial overview, skip `.htaccess` generation on Nginx, and show a path-specific Nginx configuration example.
+
+### ⛔ Limitations
+
+- Deployments still update the working directory in place; release-based activation and hosting-matrix integration tests are not included.
+
+---
+
 ## [v2.0.3]
 
 ### ♻️ Change
@@ -7,7 +27,6 @@
 - Using --no-dev and --optimize-autoloader for composer commands
 
 ---
-
 
 ## [v2.0.2]
 
