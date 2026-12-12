@@ -13,7 +13,7 @@ Currently this tool supports installation only for things I need, so maybe some 
 - Upload the [install.php](install.php) file to the `public` folder.
 - Run the installation on any browser (e.g. https://example.com/install.php)
 
-The script will guide you through the installation.
+On the first visit, set an installer password of at least 8 characters. The first visitor can claim the installer, so open it yourself immediately after uploading. Use HTTPS!
 
 ### Limited setup
 
@@ -27,15 +27,20 @@ you may still use this script and it will generate / modify some files to make t
 
 Just place the install file in the webroot folder or any subfolder you want and call it in the browser.
 
+For example, if the existing website uses `/var/www/html/public` as its document root and the Laravel app should be available at `/projectx`, create `/var/www/html/public/projectx` and place `install.php` there. After checkout, the installer detects Laravel's `public` directory and offers to move `install.php` and its authentication file into it. If accepted, the project root and `storage` stay in `/var/www/html/public/projectx`; on Apache, a rewrite helper routes requests under `/projectx` internally to the Laravel `public` directory and blocks direct `/projectx/public` URLs.
+
+The installer displays the detected web server on the initial overview. It does not create `.htaccess` files when Nginx is detected; the later installation screens show a sample Nginx `server`-block configuration for the detected paths. Adjust its PHP-FPM socket or upstream and validate it with `nginx -t`. Nginx configuration is not modified automatically. The generated rewrite helper is for Apache 2.4 with `mod_rewrite` and `.htaccess` overrides enabled. Server aliases are not configured automatically. Check subdirectory URLs and Livewire requests/assets on the target server; this project does not include a special Livewire workaround.
+
 ### Requirements
 
 To use the automatic installation and deployment your server must have installed:
 
-- PHP
-- npm (Node)
-- Composer
-- GIT
-- SSH client (if using a private repository)
+- PHP 8.0 or higher, with `proc_open` enabled and the PHP extensions required by Laravel
+- PHP CLI matching the PHP version used by the website
+- Composer 2
+- GIT 2 or higher
+- npm (Node) only if the Laravel project has a `build` script in `package.json`
+- SSH client and a deployment key (if using a private repository); GitHub's host key must also be verified and present in `known_hosts`
 
 ## Changelog
 
