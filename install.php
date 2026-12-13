@@ -1,6 +1,6 @@
 <?php
 
-define('VERSION', '3.0.0');
+define('VERSION', '3.0.1');
 define('RUNDEPLOY', false);
 
 ini_set('session.use_strict_mode', '1');
@@ -113,7 +113,7 @@ function status_check()
     $webrootUrl = $dirs['webroot'];
     $php_exe = get_php_executable();
     $php_version = get_command_version([$php_exe, '--version']);
-    $composer_version = get_command_version(['composer', '--version']);
+    $composer_version = get_command_version(get_composer_command($php_exe, ['--version']));
     $git_version = get_command_version(['git', '--version']);
     $npm_version = get_command_version(['npm', '--version']);
     $ssh_version = get_command_version(['ssh', '-V']);
@@ -341,8 +341,8 @@ function move_installer_to_public(): void
         step(
             'env',
             $installerCleaned && $authCleaned
-                ? 'Unable to securely prepare installer files for moving.'
-                : 'Unable to prepare the installer move and clean up temporary files; remove temporary installer/auth files manually.'
+            ? 'Unable to securely prepare installer files for moving.'
+            : 'Unable to prepare the installer move and clean up temporary files; remove temporary installer/auth files manually.'
         );
     }
 
@@ -352,8 +352,8 @@ function move_installer_to_public(): void
         step(
             'env',
             $installerCleaned && $authCleaned
-                ? 'Unable to install the authentication file in the public directory.'
-                : 'Unable to install the authentication file and clean up temporary files; remove temporary installer/auth files manually.'
+            ? 'Unable to install the authentication file in the public directory.'
+            : 'Unable to install the authentication file and clean up temporary files; remove temporary installer/auth files manually.'
         );
     }
     if (!rename($temporaryInstaller, $targetInstaller)) {
@@ -362,8 +362,8 @@ function move_installer_to_public(): void
         step(
             'env',
             $authRemoved && $installerCleaned
-                ? 'Unable to install install.php in the public directory.'
-                : 'Unable to finish the installer move and clean up temporary files; remove temporary installer/auth files manually.'
+            ? 'Unable to install install.php in the public directory.'
+            : 'Unable to finish the installer move and clean up temporary files; remove temporary installer/auth files manually.'
         );
     }
 
@@ -373,8 +373,8 @@ function move_installer_to_public(): void
         step(
             'env',
             $installerRemoved && $authRemoved
-                ? 'Unable to remove the original install.php; the installer was not moved.'
-                : 'Unable to remove the original install.php or clean up the copied files; inspect both directories manually.'
+            ? 'Unable to remove the original install.php; the installer was not moved.'
+            : 'Unable to remove the original install.php or clean up the copied files; inspect both directories manually.'
         );
     }
 
@@ -407,6 +407,61 @@ function exec_or_step(array $cmd, string $step, $message = null, ?string $workin
     }
 }
 
+function get_process_environment(?array $environment): array
+{
+    $currentEnvironment = getenv();
+    $processEnvironment = is_array($currentEnvironment) ? $currentEnvironment : [];
+    if ($environment !== null) {
+        $processEnvironment = array_replace($processEnvironment, $environment);
+    }
+    if (PHP_OS_FAMILY !== 'Windows' && ($processEnvironment['PATH'] ?? '') === '') {
+        $processEnvironment['PATH'] = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+    }
+
+    return $processEnvironment;
+}
+
+function resolve_process_executable(array $arguments, array $environment): array
+{
+    if (PHP_OS_FAMILY === 'Windows' || $arguments === [] || $arguments[0] === ''
+        || str_contains($arguments[0], DIRECTORY_SEPARATOR)) {
+        return $arguments;
+    }
+
+    foreach (explode(PATH_SEPARATOR, $environment['PATH'] ?? '') as $directory) {
+        if ($directory === '') {
+            continue;
+        }
+        $candidate = $directory . DIRECTORY_SEPARATOR . $arguments[0];
+        if (is_file($candidate) && is_executable($candidate)) {
+            $arguments[0] = $candidate;
+            break;
+        }
+    }
+
+    return $arguments;
+}
+
+function get_composer_executable(): string
+{
+    if (PHP_OS_FAMILY === 'Windows') {
+        return 'composer';
+    }
+
+    $arguments = resolve_process_executable(['composer'], get_process_environment(null));
+    return $arguments[0] === 'composer' ? 'composer' : (realpath($arguments[0]) ?: $arguments[0]);
+}
+
+function get_composer_command(string $phpExecutable, array $arguments): array
+{
+    $composerExecutable = get_composer_executable();
+    if (PHP_OS_FAMILY !== 'Windows' && $composerExecutable !== 'composer') {
+        return array_merge([$phpExecutable, $composerExecutable], $arguments);
+    }
+
+    return array_merge([$composerExecutable], $arguments);
+}
+
 function run_command(array $arguments, ?string $workingDirectory = null, ?array $environment = null): array
 {
     if (!function_exists('proc_open')) {
@@ -417,8 +472,8 @@ function run_command(array $arguments, ?string $workingDirectory = null, ?array 
         1 => ['pipe', 'w'],
         2 => ['redirect', 1],
     ];
-    $currentEnvironment = getenv();
-    $processEnvironment = $environment === null ? null : array_replace(is_array($currentEnvironment) ? $currentEnvironment : [], $environment);
+    $processEnvironment = get_process_environment($environment);
+    $arguments = resolve_process_executable($arguments, $processEnvironment);
     $process = proc_open($arguments, $descriptors, $pipes, $workingDirectory, $processEnvironment, ['bypass_shell' => true]);
     if (!is_resource($process)) {
         return ['code' => 127, 'output' => ['Unable to start the requested command.']];
@@ -587,10 +642,12 @@ if (is_file($installerAuthPath)) {
     $installerPasswordHash = $hashLine;
 }
 $installerAuthRevoked = false;
-if (!empty($_SESSION['INSTALLER_AUTHORIZED'])
+if (
+    !empty($_SESSION['INSTALLER_AUTHORIZED'])
     && ($installerPasswordHash === null
         || !isset($_SESSION['INSTALLER_AUTH_FINGERPRINT'])
-        || !hash_equals($_SESSION['INSTALLER_AUTH_FINGERPRINT'], hash('sha256', $installerPasswordHash)))) {
+        || !hash_equals($_SESSION['INSTALLER_AUTH_FINGERPRINT'], hash('sha256', $installerPasswordHash)))
+) {
     unset($_SESSION['INSTALLER_AUTHORIZED'], $_SESSION['INSTALLER_AUTH_FINGERPRINT'], $_SESSION['CSRF_TOKEN']);
     session_regenerate_id(true);
     $_SESSION['CSRF_TOKEN'] = bin2hex(random_bytes(32));
@@ -859,8 +916,8 @@ switch ($_POST['action'] ?? '') {
                 ['.deploy.lock', '.deploy-history.jsonl'],
                 [$endpointPrefix . 'deploy.php', $endpointPrefix . 'install.php', $endpointPrefix . '.installer-auth.php'],
                 $public_dir === $base_dir
-                    ? ['public/deploy.php', 'public/install.php', 'public/.installer-auth.php']
-                    : []
+                ? ['public/deploy.php', 'public/install.php', 'public/.installer-auth.php']
+                : []
             );
             $currentManagedFiles = run_command(array_merge(['git', 'ls-files', '--'], $managedPaths), $base_dir);
             $targetManagedFiles = run_command(array_merge(['git', 'ls-tree', '-r', '--name-only', 'FETCH_HEAD', '--'], $managedPaths), $base_dir);
@@ -964,7 +1021,13 @@ switch ($_POST['action'] ?? '') {
                 }
             }
             $composerEnvironment = $home === '' ? null : ['HOME' => $home];
-            exec_or_step(['composer', 'install', '--no-dev', '--optimize-autoloader'], 'env', 'Composer dependency installation failed.', $base_dir, $composerEnvironment);
+            exec_or_step(
+                get_composer_command(get_php_executable(), ['install', '--no-dev', '--optimize-autoloader']),
+                'env',
+                'Composer dependency installation failed.',
+                $base_dir,
+                $composerEnvironment
+            );
             $frontendBuild = false;
             try {
                 $frontendBuild = has_frontend_build($base_dir);
@@ -1405,7 +1468,9 @@ $right = '<svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 inline" width="
             <div class="text-gray-800 mb-4">Please check your .env file.</div>
             <?php if (can_move_installer_to_public()): ?>
                 <div class="border border-blue-300 bg-blue-50 p-4 mb-4 rounded">
-                    <div class="text-gray-800 mb-2">A Laravel public directory was detected. You can move install.php and its authentication file there now. The installer will keep the app URL at the project path and create the Apache rewrite helper during installation.</div>
+                    <div class="text-gray-800 mb-2">A Laravel public directory was detected. You can move install.php and its
+                        authentication file there now. The installer will keep the app URL at the project path and create the
+                        Apache rewrite helper during installation.</div>
                     <form action="" method="POST">
                         <?= csrf_field() ?>
                         <button type="submit" name="action" value="move_installer_to_public"
@@ -1466,10 +1531,15 @@ $right = '<svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 inline" width="
             <div class="text-gray-800 mb-4">All preparations are done. Please add a webhook on your repository:</div>
             <?php if ($dirs['nginx_config_needed']): ?>
                 <div class="border border-yellow-300 bg-yellow-50 p-4 mb-4 rounded text-yellow-900">
-                    <div class="font-semibold mb-2">Nginx was detected. No .htaccess file will be created because Nginx does not read it.</div>
-                    <div class="mb-2">Example for the detected paths. Add it inside the existing <code>server</code> block. Replace the PHP-FPM endpoint with the one used by your server, and place the PHP-deny rule before any general PHP handler.</div>
-                    <pre class="overflow-x-auto whitespace-pre bg-gray-900 text-gray-100 p-4 rounded text-sm"><code><?= htmlspecialchars(nginx_config_example($dirs), ENT_QUOTES, 'UTF-8') ?></code></pre>
-                    <div class="mt-2">The installer cannot edit or reload Nginx. Validate the configuration with <code>nginx -t</code> and reload Nginx after adding it.</div>
+                    <div class="font-semibold mb-2">Nginx was detected. No .htaccess file will be created because Nginx does not
+                        read it.</div>
+                    <div class="mb-2">Example for the detected paths. Add it inside the existing <code>server</code> block.
+                        Replace the PHP-FPM endpoint with the one used by your server, and place the PHP-deny rule before any
+                        general PHP handler.</div>
+                    <pre
+                        class="overflow-x-auto whitespace-pre bg-gray-900 text-gray-100 p-4 rounded text-sm"><code><?= htmlspecialchars(nginx_config_example($dirs), ENT_QUOTES, 'UTF-8') ?></code></pre>
+                    <div class="mt-2">The installer cannot edit or reload Nginx. Validate the configuration with
+                        <code>nginx -t</code> and reload Nginx after adding it.</div>
                 </div>
             <?php endif; ?>
             <ul class="list-disc list-inside mb-4 text-gray-800">
@@ -1484,6 +1554,7 @@ $right = '<svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 inline" width="
                 <?php endif; ?>
                 <li>Events: Just the push event</li>
             </ul>
+            <div class="text-gray-800 mb-4">GitHub's initial ping is validated and acknowledged without triggering a deploy.</div>
             <div class="text-gray-800 mb-4">In case you cannot use a webhook, you can directly call the payload URL and run
                 it manually.</div>
             <div class="text-green-800 font-bold mb-4">Save the secret if you want to do a manual deploy. You cannot view it
@@ -1521,11 +1592,13 @@ $right = '<svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 inline" width="
                 <?php endif; ?>
                 <li>Events: Just the push event</li>
             </ul>
+            <div class="text-gray-800 mb-4">GitHub's initial ping is validated and acknowledged without triggering a deploy.</div>
             <div class="text-gray-800 mb-4">In case you cannot use a webhook, you can directly call the payload URL and run
                 it manually.</div>
             <div class="text-green-800 font-bold mb-4">Save the secret if you want to do a manual deploy. You cannot view it
                 later anymore.</div>
-            <div class="text-gray-800 mb-4">Installation done. For security, delete install.php and .installer-auth.php when you no longer need the installer. You can keep them for now and make this choice later.</div>
+            <div class="text-gray-800 mb-4">Installation done. For security, delete install.php and .installer-auth.php when
+                you no longer need the installer. You can keep them for now and make this choice later.</div>
             <form action="" method="POST" class="space-y-4">
                 <input type="hidden" name="action" value="deleteinstall" />
                 <?= csrf_field() ?>
@@ -1541,13 +1614,19 @@ $right = '<svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 inline" width="
                 </div>
             </form>
         <?php elseif ($step === 'done'): ?>
-            <div class="text-gray-800 mb-4">Installation done. For security, delete install.php and .installer-auth.php when you no longer need the installer. You can keep them for now and make this choice later.</div>
+            <div class="text-gray-800 mb-4">Installation done. For security, delete install.php and .installer-auth.php when
+                you no longer need the installer. You can keep them for now and make this choice later.</div>
             <?php if ($dirs['nginx_config_needed']): ?>
                 <div class="border border-yellow-300 bg-yellow-50 p-4 mb-4 rounded text-yellow-900">
-                    <div class="font-semibold mb-2">Nginx was detected. No .htaccess file was created because Nginx does not read it.</div>
-                    <div class="mb-2">Example for the detected paths. Add it inside the existing <code>server</code> block. Replace the PHP-FPM endpoint with the one used by your server, and place the PHP-deny rule before any general PHP handler.</div>
-                    <pre class="overflow-x-auto whitespace-pre bg-gray-900 text-gray-100 p-4 rounded text-sm"><code><?= htmlspecialchars(nginx_config_example($dirs), ENT_QUOTES, 'UTF-8') ?></code></pre>
-                    <div class="mt-2">The installer cannot edit or reload Nginx. Validate the configuration with <code>nginx -t</code> and reload Nginx after adding it.</div>
+                    <div class="font-semibold mb-2">Nginx was detected. No .htaccess file was created because Nginx does not
+                        read it.</div>
+                    <div class="mb-2">Example for the detected paths. Add it inside the existing <code>server</code> block.
+                        Replace the PHP-FPM endpoint with the one used by your server, and place the PHP-deny rule before any
+                        general PHP handler.</div>
+                    <pre
+                        class="overflow-x-auto whitespace-pre bg-gray-900 text-gray-100 p-4 rounded text-sm"><code><?= htmlspecialchars(nginx_config_example($dirs), ENT_QUOTES, 'UTF-8') ?></code></pre>
+                    <div class="mt-2">The installer cannot edit or reload Nginx. Validate the configuration with
+                        <code>nginx -t</code> and reload Nginx after adding it.</div>
                 </div>
             <?php endif; ?>
             <form action="" method="POST" class="space-y-4">
@@ -1612,6 +1691,7 @@ function deployfile($token)
         'installer_path' => $publicPathPrefix . 'install.php',
         'installer_auth_path' => $publicPathPrefix . '.installer-auth.php',
         'php' => get_php_executable(),
+        'composer' => get_composer_executable(),
         'home' => $home,
         'health_url' => rtrim($dirs['full_webroot'], '/') . '/up',
     ], JSON_THROW_ON_ERROR));
@@ -1648,7 +1728,8 @@ function deployfile($token)
             return null;
         }
         if (!isset($headers['x-hub-signature-256'], $headers['x-github-event'])
-            || $_SERVER['REQUEST_METHOD'] !== 'POST' || $headers['x-github-event'] !== 'push') {
+            || $_SERVER['REQUEST_METHOD'] !== 'POST'
+            || !in_array($headers['x-github-event'], ['push', 'ping'], true)) {
             http_response_code(403);
             exit('Unsupported webhook request.');
         }
@@ -1671,9 +1752,17 @@ function deployfile($token)
             exit('Invalid webhook JSON.');
         }
         $repository = strtolower((string) ($payload['repository']['full_name'] ?? ''));
+        if ($repository === '' || !hash_equals(expected_repository(), $repository)) {
+            http_response_code(400);
+            exit('Webhook repository is invalid.');
+        }
+        if ($headers['x-github-event'] === 'ping') {
+            http_response_code(200);
+            exit('Webhook ping received.');
+        }
+
         $expectedRef = 'refs/heads/' . DEPLOYCONFIG['branch'];
-        if ($repository === '' || !hash_equals(expected_repository(), $repository)
-            || ($payload['ref'] ?? null) !== $expectedRef
+        if (($payload['ref'] ?? null) !== $expectedRef
             || preg_match('/\A[0-9a-f]{40,64}\z/i', (string) ($payload['after'] ?? '')) !== 1) {
             http_response_code(400);
             exit('Webhook repository, branch, or commit is invalid.');
@@ -1701,7 +1790,26 @@ function deployfile($token)
         }
         $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]];
         $currentEnvironment = getenv();
-        $env = $environment === null ? null : array_replace(is_array($currentEnvironment) ? $currentEnvironment : [], $environment);
+        $env = is_array($currentEnvironment) ? $currentEnvironment : [];
+        if ($environment !== null) {
+            $env = array_replace($env, $environment);
+        }
+        if (PHP_OS_FAMILY !== 'Windows' && ($env['PATH'] ?? '') === '') {
+            $env['PATH'] = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+        }
+        if (PHP_OS_FAMILY !== 'Windows' && isset($arguments[0]) && $arguments[0] !== ''
+            && !str_contains($arguments[0], DIRECTORY_SEPARATOR)) {
+            foreach (explode(PATH_SEPARATOR, $env['PATH'] ?? '') as $pathDirectory) {
+                if ($pathDirectory === '') {
+                    continue;
+                }
+                $candidate = $pathDirectory . DIRECTORY_SEPARATOR . $arguments[0];
+                if (is_file($candidate) && is_executable($candidate)) {
+                    $arguments[0] = $candidate;
+                    break;
+                }
+            }
+        }
         $process = proc_open($arguments, $descriptors, $pipes, $directory, $env, ['bypass_shell' => true]);
         if (!is_resource($process)) {
             return ['code' => 127, 'output' => ['Could not start command.']];
@@ -1712,6 +1820,15 @@ function deployfile($token)
         $code = proc_close($process);
         $lines = preg_split('/\r\n|\r|\n/', trim((string) $output), -1, PREG_SPLIT_NO_EMPTY);
         return ['code' => $code, 'output' => array_map('safe_diagnostic', array_slice($lines, -100))];
+    }
+
+    function deployment_composer_command(array $arguments): array
+    {
+        if (PHP_OS_FAMILY !== 'Windows' && DEPLOYCONFIG['composer'] !== 'composer') {
+            return array_merge([DEPLOYCONFIG['php'], DEPLOYCONFIG['composer']], $arguments);
+        }
+
+        return array_merge([DEPLOYCONFIG['composer']], $arguments);
     }
 
     function git_environment(): ?array
@@ -1900,7 +2017,7 @@ function deployfile($token)
     {
         $checkout = command(['git', 'checkout', '--detach', '--force', $commit], $root);
         $dependencies = $checkout['code'] === 0
-            ? command(['composer', 'install', '--no-dev', '--optimize-autoloader'], $root, DEPLOYCONFIG['home'] === '' ? null : ['HOME' => DEPLOYCONFIG['home']])
+            ? command(deployment_composer_command(['install', '--no-dev', '--optimize-autoloader']), $root, DEPLOYCONFIG['home'] === '' ? null : ['HOME' => DEPLOYCONFIG['home']])
             : ['code' => 1, 'output' => []];
         $optimized = $checkout['code'] === 0 && $dependencies['code'] === 0
             ? command([DEPLOYCONFIG['php'], 'artisan', 'optimize'], $root)
@@ -2128,7 +2245,7 @@ function deployfile($token)
                         } elseif (is_link($root . '/package.json')) {
                             $record['stages'][] = ['name' => 'frontend-detection', 'status' => 'failed'];
                             $failure = 'Refusing to follow a symbolic link at package.json.';
-                        } elseif (!$runStage('composer-install', ['composer', 'install', '--no-dev', '--optimize-autoloader'], DEPLOYCONFIG['home'] === '' ? null : ['HOME' => DEPLOYCONFIG['home']])) {
+                        } elseif (!$runStage('composer-install', deployment_composer_command(['install', '--no-dev', '--optimize-autoloader']), DEPLOYCONFIG['home'] === '' ? null : ['HOME' => DEPLOYCONFIG['home']])) {
                             $failure = 'Composer installation failed.';
                         } else {
                             $packagePath = $root . '/package.json';
