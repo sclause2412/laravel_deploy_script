@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.0.1]
+
+### 🐞 Bugfix
+
+- Fix Composer detection and execution in environments with a restricted or empty `PATH`.
+- Resolve process executables reliably before running Composer and deployment commands.
+- Validate and acknowledge GitHub webhook ping events without starting a deployment.
+
+---
+
 ## [v3.0.0]
 
 ### ✨ New
